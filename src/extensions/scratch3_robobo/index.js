@@ -18,6 +18,7 @@ class Scratch3Robobo {
     getInfo() {
         return {
             id: this.extensionId,
+            //TO DO: changing Name changes the title on the side and above the blocks without breaking blocks
             name: 'Robobo',
             blocks: [
                 {
@@ -503,13 +504,9 @@ class Scratch3Robobo {
                 },
                 {
                     opcode: 'readDetectedObject',
-                    // TODO: Alternatively: Read [PROPERTY] of detected [OBJECT]
                     text: 'Read [OBJECT] object [PROPERTY]',
                     blockType: BlockType.REPORTER,
                     arguments: {
-                        // could get rid of the first menu entirely and just use 
-                        // 'any' as the default? but then might take too long to check
-                        // if (label = __) , get x    and x might be diff object already
                         OBJECT: {
                             type: ArgumentType.STRING,
                             // TODO: change default to 'bottle' once sim is fixed
@@ -522,6 +519,26 @@ class Scratch3Robobo {
                             menu: 'detectedobjectmenu',
                         }
                     }
+                },
+                {
+                    // Functions the same as the previous block except no dropdown so can use
+                    // with variables
+                    // "" is treated as "any" b/c otherwise it would pull the values for "no object detected"
+                    opcode: 'readDetectedObjectOpen',
+                    text: 'Read [OBJECT] object [PROPERTY]',
+                    blockType: BlockType.REPORTER,
+                    arguments: {
+                        OBJECT: {
+                            type: ArgumentType.STRING,
+                            defaultValue: 'my var',
+                        },
+                        PROPERTY: {
+                            type: ArgumentType.STRING,
+                            defaultValue: 'x',
+                            menu: 'detectedobjectmenu'
+                        }
+                    }
+
                 },
                 {
                   opcode: 'startObjectDetection',
@@ -620,8 +637,6 @@ class Scratch3Robobo {
                 {   // This block will only trigger if the label of an object
                     // is different from the label of the previous detected object
                     opcode: 'onNewObjectAppears',
-                    // TODO: Should I change the tet to "When an object appears" to make it
-                    // more similar to the QR code one?
                     text: 'When a new object appears',
                     blockType: BlockType.HAT,
                 },
@@ -683,13 +698,10 @@ class Scratch3Robobo {
                     'id', 'x', 'y', 'size'
                 ],
                 objectmenu: [
-                    // TODO: right now only contains objects found in sim
-                    // is robobo capital or no??? - I think no
-                    'apple','orange', 'bottle', 'cup', 'dog', 'book', 'person', 'robobo', 'any'
+                    // TODO: make sure it's up to date with sim
+                    'apple','orange', 'bottle', 'cup', 'bowl', 'dog', 'book', 'person', 'robobo', 'most confident', 'biggest', 'most relevant', 'any'
                 ],
                 detectedobjectmenu: [
-                    // TODO: Right now I have all the same attributes as in Python
-                    // maybe don't need confidence?
                     'x', 'y', 'size', 'confidence', 'label'
                 ],
 
@@ -737,7 +749,7 @@ class Scratch3Robobo {
             this.remote.registerCallback('onQR', () => { this.qrDetected = true; });
             this.remote.registerCallback('onQRAppear', () => { this.qrAppear = true; });
             this.remote.registerCallback('onQRDisappear', () => { this.qrDisappear = true; });
-            this.remote.registerCallback('onNewObject', () => { this.objectDetected = true; });
+            this.remote.registerCallback('onObject', () => { this.objectDetected = true; });
             this.remote.registerCallback('onObjectAppear', () => { this.objectAppear = true; });
             this.remote.connect();
 
@@ -765,12 +777,39 @@ class Scratch3Robobo {
     // TODO: move these to where they should actually go in stack
     // TODO: Add proper docstrings
     readDetectedObject(args, util) {
-        const { OBJECT, PROPERTY } = args;
-        //return this.remote.readDetectedObject();
+        //TODO: clean up the special cases!!!
+        // and change this "let" back to "const" if I move stuff to backend
+        let { OBJECT, PROPERTY } = args;
+        //'most confident', 'biggest', 'most relevant'
+        if (OBJECT == 'most confident') {
+            OBJECT = this.remote.findObjectByMetric(this.remote.compConfidence)['label']
+        }
+        else if (OBJECT == 'biggest') {
+            OBJECT = this.remote.findObjectByMetric(this.remote.compSize)['label']
+        }
+        else if (OBJECT == 'most relevant') {
+            OBJECT = this.remote.findObjectByMetric(this.remote.compRelevance)['label']
+        };
+
+        return this.getDetectedObjectProperties(OBJECT, PROPERTY)
+    }
+
+    readDetectedObjectOpen(args, util) {
+        let { OBJECT, PROPERTY } = args;
+        OBJECT = OBJECT.toLowerCase()
+        return this.getDetectedObjectProperties(OBJECT, PROPERTY)
+    }
+
+    getDetectedObjectProperties(OBJECT, PROPERTY) {
+        // helper function for the two read object fncns
         switch (PROPERTY) {
             case 'label':
                 return this.remote.getObjectLabel(OBJECT);
+
+                // Test functions
                 //return this.remote.readDetectedObject()
+                //return this.remote.readObjectList();
+                //return this.remote.readObjectDict();
             case 'x':
                 return this.remote.getObjectCoord(OBJECT, PROPERTY);
             case 'y':
@@ -780,8 +819,8 @@ class Scratch3Robobo {
             case 'confidence':
                 return this.remote.getObjectConfidence(OBJECT);
             default:
-                return this.remote.getObjectLabel(OBJECT);
-        }
+                return this.remote.getObjectCoord(OBJECT, 'x');
+        }        
     }
 
     startObjectDetection(args, util){
@@ -805,14 +844,14 @@ class Scratch3Robobo {
             this.objectDetected = false;
             // but only return True if the detected object actually matches the target
             // or if any object is okay
-            if ((this.remote.getObjectLabel('any') == OBJECT) || (OBJECT == 'any')) {
+            if ((this.remote.getObjectConfidence(OBJECT) > 0) || (OBJECT == 'any')) {
                 return true;
             } else {
                 return false;
             }
         } else {
             return false;
-        }
+        } // Trigger as long as object is in frame
     } 
 
     onNewObjectAppears() {

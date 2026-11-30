@@ -106,8 +106,11 @@ function Remote(ip, passwd) {
   this.panLastTime = Date.now();
   this.tiltLastTime = Date.now();
 
-  ;
-
+  // Keep track of the object frame so know when to make a new list
+  this.lastObjectFrame = undefined;
+  this.currentObjectFrame = undefined;
+  this.detectedObjectList = [];
+  this.detectedObjectDict = {};
 
 
   //END OF REMOTE OBJECT
@@ -1026,44 +1029,102 @@ Remote.prototype = {
     return this.statusmap.get("detectedobjectmessage")
   },
 
+  readObjectList: function(){
+    return this.statusmap.get("objectlist").map((obj) => {return obj.value["label"] + "   " + obj.value["frame_id"]})
+    //return this.statusmap.get("objectlist").map(JSON.stringify)
+  },
+
+  readObjectDict: function(){
+    return JSON.stringify(this.statusmap.get("objectdict"))
+  },
+
+  findObjectByMetric: function(compFunc) {
+    // Returns a single object from the current objectdict that has the greatest value
+    // based on some comparison function
+    // If no object is detected, returns the "zero object"
+    // TODO: make this function more efficient, maybe
+    let obj = undefined;
+    let bestobj = undefined;
+    for (let label in this.statusmap.get("objectdict")){
+      obj = this.statusmap.get("objectdict")[label];
+      if ((bestobj == undefined) || (compFunc(obj) > compFunc(bestobj))) {
+        bestobj = obj
+      }
+    }
+    return bestobj
+  },
+
+  compSize: function(obj) {
+    return obj["height"]*obj["width"]
+  },
+
+  compConfidence: function(obj) {
+    return obj["confidence"];
+  },
+
+  compRelevance: function(obj) {
+    return obj["confidence"]*obj["height"]*obj["width"]
+  },
+
+
   getObjectLabel: function(objectType){
-    if ((objectType == this.statusmap.get("objectlabel")) || (objectType == "any")) {
+    if ((objectType == "any")||(objectType == "")) {
       return this.statusmap.get("objectlabel");
-    } else {
-      return ""
+    } else { // Only return the label if the object is in latest list of detected objects
+      if (this.statusmap.get("objectdict")[objectType] == undefined){
+        return ""
+      } else {
+        return this.statusmap.get("objectdict")[objectType]["label"]
+      }
     }
   },
 
   getObjectCoord: function(objectType, axis){
-    if ((objectType == this.statusmap.get("objectlabel")) || (objectType == "any")) {
+    if ((objectType == "any")||(objectType == "")) {
       return this.statusmap.get("object" + axis);
     } else {
-      return 0
+      if (this.statusmap.get("objectdict")[objectType] == undefined){
+        return 0
+      } else {
+        return this.statusmap.get("objectdict")[objectType]["pos"+axis]
+      }
     }
   },
 
   // For height and width (currently not used)
   getObjectDims: function(objectType, dim){
-    if ((objectType == this.statusmap.get("objectlabel")) || (objectType == "any")) {
+    if ((objectType == "any")||(objectType == "")) {
       return this.statusmap.get("object" + dim);
     } else {
-      return 0
+      if (this.statusmap.get("objectdict")[objectType] == undefined){
+        return 0
+      } else {
+        return this.statusmap.get("objectdict")[objectType][dim]
+      }
     }
   },
 
   getObjectSize: function(objectType){
-    if ((objectType == this.statusmap.get("objectlabel")) || (objectType == "any")) {
+    if ((objectType == "any")||(objectType == "")) {
       return this.statusmap.get("objectheight") * this.statusmap.get("objectwidth")
     } else {
-      return 0
+      if (this.statusmap.get("objectdict")[objectType] == undefined){
+        return 0
+      } else {
+        return this.statusmap.get("objectdict")[objectType]["height"] * this.statusmap.get("objectdict")[objectType]["width"]
+      }
     }
   },
 
   getObjectConfidence: function(objectType){
-    if ((objectType == this.statusmap.get("objectlabel")) || (objectType == "any")) {
+    if ((objectType == "any")||(objectType == "")) {
       return this.statusmap.get("objectconfidence");
     } else {
-      return 0
+      if (this.statusmap.get("objectdict")[objectType] == undefined){
+        return 0
+      } else {
+        return this.statusmap.get("objectdict")[objectType]["confidence"]
+      }
     }
   },
 
@@ -1314,6 +1375,8 @@ Remote.prototype = {
     this.statusmap.set("objectwidth", 0);
     this.statusmap.set("objectheight", 0);
     this.statusmap.set("objectconfidence", 0);
+    this.statusmap.set("objectlist", this.detectedObjectList);
+    this.statusmap.set("objectdict", JSON.parse('{"":{"id":"", "label":"","posx":"0", "posy":"0", "width":"0", "height":"0", "confidence":"0"}}'));
   },
 
   resetSensors: function () {
@@ -1765,20 +1828,65 @@ Remote.prototype = {
 
     }
 
-    //TODO: did I do this right?
     //OBJECT DETECTION
     else if (msg.name == "DETECTED_OBJECT") {
-      this.statusmap.set("detectedobjectmessage", JSON.stringify(msg))
+      this.statusmap.set("detectedobjectmessage", JSON.stringify(msg));
+
       // text of msg:
       //{"name":"DETECTED_OBJECT","value":{"id":"APPLE", "label":"apple", "posx":"236", "posy":"581",
-      //   "width":"80", "height":"41", "confidence":"0.65509", "timestamp":"63929390965399}"}
-      //empty object: id and label = "", everything else 0 (except timestamp)
+      //   "width":"80", "height":"41", "confidence":"0.65509", "timestamp":"63929390965399", "frame_id":"63929390965399"}}
+      //empty object: id and label = "", everything else 0 (except timestamp), and no frame_id
       // python just works with "label", but maybe store ID just to be safe
 
-      // Only trigger onObjectAppears if the label ! = "" and is diff from the previous
-      if ((msg.value["label"] != this.statusmap.get("objectlabel")) && (msg.value["label"] != "")) {
-        this.callCallback("onObjectAppear")
-      };
+      //TO DO: with real robot, no blank message seems to be sent, it only freezes on previous dict
+      // Also, onObjectAppear does not work as well because tends to drop out of objects detected, maybe
+      // set a confidence threshold?
+      //TO DO: face sensor and color blob and QR resets w/ real robot, however fling and clap sensor do not reset
+
+      this.currentObjectFrame = msg.value["frame_id"];
+
+      // If no object currently detected, "frame_id" will not exist in msg
+      // Must update statusmap right away, bc no new message sent until new object detected
+      // TODO: make sure this is true for real robot as well
+      if (this.currentObjectFrame == undefined) {
+        this.statusmap.set("objectlist", [msg])
+        this.detectedObjectDict = {}
+        this.detectedObjectDict[msg.value["label"]] = msg.value;
+        this.statusmap.set("objectdict", this.detectedObjectDict)
+      }
+      // If same frame, just add the object to the list
+      else if (this.currentObjectFrame == this.lastObjectFrame) {
+        this.detectedObjectList.push(msg);
+        this.detectedObjectDict[msg.value["label"]] = msg.value;
+        // if an object appears which was not in previous frame, 
+        // trigger onObjectAppear callback
+        //TODO: maybe only trigger once a frame is done so don't repeatedly trigger on same object
+        // when there's multiple objects
+        if (!(msg.value["label"] in this.statusmap.get("objectdict"))){
+          this.callCallback("onObjectAppear");
+        };
+      } else {
+        // only update the statusmap once a frame is complete
+        this.statusmap.set("objectlist", this.detectedObjectList);
+        this.statusmap.set("objectdict", this.detectedObjectDict);
+        // call callbacks (TODO: only when not an empty object)
+        this.callCallback("onObject");
+        // start new list and frame
+        this.lastObjectFrame = this.currentObjectFrame;
+        this.detectedObjectList = [msg]
+        this.detectedObjectDict = {}
+        this.detectedObjectDict[msg.value["label"]] = msg.value;
+        if (!(msg.value["label"] in this.statusmap.get("objectdict"))){
+          this.callCallback("onObjectAppear");
+        };
+
+      } // TODO: delete objectlist and only use objectdict once done troubleshooting
+
+
+      // // Only trigger onObjectAppears if the label ! = "" and is diff from the previous
+      // if ((msg.value["label"] != this.statusmap.get("objectlabel")) && (msg.value["label"] != "")) {
+      //   this.callCallback("onObjectAppear")
+      // };
 
       this.statusmap.set("objectid", msg.value["id"]);
       this.statusmap.set("objectlabel", msg.value["label"]);
@@ -1788,7 +1896,6 @@ Remote.prototype = {
       this.statusmap.set("objectwidth", parseInt(msg.value["width"]));
       this.statusmap.set("objectheight", parseInt(msg.value["height"]));
       this.statusmap.set("objectconfidence", parseFloat(msg.value["confidence"]));
-      // Do I need timestamp for any reason?
 
       //TODO: is there any reason why other callbacks use the callCallback method
       // while QR directly calls this.statusmap.get(callbackName)();  ?
@@ -1805,7 +1912,6 @@ Remote.prototype = {
       // get a message
       // Answer: no message is sent if not currently seeing any object, but will send continuous
       // messages when detecting object even if properties have not changed
-      this.callCallback("onNewObject");
 
     }
 
