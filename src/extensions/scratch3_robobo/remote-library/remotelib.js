@@ -45,7 +45,7 @@ function Remote(ip, passwd) {
   this.statusmap = new Map();
 
   //Map of last relevant statuses, for comparations
-  // TODO: idk if this is used anywhere? Was considering using it for callback comparisons
+  // TODO: is this used anywhere?
   this.laststatusmap = new Map();
 
   //Map of callbacks registered by the extension
@@ -111,7 +111,7 @@ function Remote(ip, passwd) {
   this.currentObjectFrame = undefined;
   this.detectedObjectList = [];
   this.detectedObjectDict = {};
-
+  this.newObject = false;
 
   //END OF REMOTE OBJECT
 };
@@ -1022,9 +1022,6 @@ Remote.prototype = {
   // Is there any difference between defining it this way vs the QR way?
   //TODO: delete this function when done testing
 
-  //TODO: right now the effective default (i.e. the x you get before turning on the OD module
-  // for objects is 0, while for "any" it's undefined
-  // should probably make it consistent
   readDetectedObject: function(){
     return this.statusmap.get("detectedobjectmessage")
   },
@@ -1068,7 +1065,7 @@ Remote.prototype = {
 
 
   getObjectLabel: function(objectType){
-    if ((objectType == "any")||(objectType == "")) {
+    if ((objectType == "latest")||(objectType == "")) {
       return this.statusmap.get("objectlabel");
     } else { // Only return the label if the object is in latest list of detected objects
       if (this.statusmap.get("objectdict")[objectType] == undefined){
@@ -1080,7 +1077,7 @@ Remote.prototype = {
   },
 
   getObjectCoord: function(objectType, axis){
-    if ((objectType == "any")||(objectType == "")) {
+    if ((objectType == "latest")||(objectType == "")) {
       return this.statusmap.get("object" + axis);
     } else {
       if (this.statusmap.get("objectdict")[objectType] == undefined){
@@ -1093,7 +1090,7 @@ Remote.prototype = {
 
   // For height and width (currently not used)
   getObjectDims: function(objectType, dim){
-    if ((objectType == "any")||(objectType == "")) {
+    if ((objectType == "latest")||(objectType == "")) {
       return this.statusmap.get("object" + dim);
     } else {
       if (this.statusmap.get("objectdict")[objectType] == undefined){
@@ -1105,7 +1102,7 @@ Remote.prototype = {
   },
 
   getObjectSize: function(objectType){
-    if ((objectType == "any")||(objectType == "")) {
+    if ((objectType == "latest")||(objectType == "")) {
       return this.statusmap.get("objectheight") * this.statusmap.get("objectwidth")
     } else {
       if (this.statusmap.get("objectdict")[objectType] == undefined){
@@ -1117,7 +1114,7 @@ Remote.prototype = {
   },
 
   getObjectConfidence: function(objectType){
-    if ((objectType == "any")||(objectType == "")) {
+    if ((objectType == "latest")||(objectType == "")) {
       return this.statusmap.get("objectconfidence");
     } else {
       if (this.statusmap.get("objectdict")[objectType] == undefined){
@@ -1835,50 +1832,55 @@ Remote.prototype = {
       // text of msg:
       //{"name":"DETECTED_OBJECT","value":{"id":"APPLE", "label":"apple", "posx":"236", "posy":"581",
       //   "width":"80", "height":"41", "confidence":"0.65509", "timestamp":"63929390965399", "frame_id":"63929390965399"}}
-      //empty object: id and label = "", everything else 0 (except timestamp), and no frame_id
+      //empty object: id and label = "", everything else 0 (except timestamp and frame_id)
       // python just works with "label", but maybe store ID just to be safe
 
-      //TO DO: with real robot, no blank message seems to be sent, it only freezes on previous dict
-      // Also, onObjectAppear does not work as well because tends to drop out of objects detected, maybe
-      // set a confidence threshold?
-      //TO DO: face sensor and color blob and QR resets w/ real robot, however fling and clap sensor do not reset
 
       this.currentObjectFrame = msg.value["frame_id"];
 
-      // If no object currently detected, "frame_id" will not exist in msg
-      // Must update statusmap right away, bc no new message sent until new object detected
-      // TODO: make sure this is true for real robot as well
-      if (this.currentObjectFrame == undefined) {
-        this.statusmap.set("objectlist", [msg])
-        this.detectedObjectDict = {}
+      // If no object currently detected, must update statusmap right away
+      // because no new message will be sent until an object is detected
+      if (msg.value["label"] == "") {
+        this.statusmap.set("objectlist", [msg]);
+        this.detectedObjectDict = {};
         this.detectedObjectDict[msg.value["label"]] = msg.value;
-        this.statusmap.set("objectdict", this.detectedObjectDict)
+        this.statusmap.set("objectdict", this.detectedObjectDict);
+        this.lastObjectFrame = this.currentObjectFrame;
+        this.newObject = false;
       }
       // If same frame, just add the object to the list
       else if (this.currentObjectFrame == this.lastObjectFrame) {
         this.detectedObjectList.push(msg);
         this.detectedObjectDict[msg.value["label"]] = msg.value;
-        // if an object appears which was not in previous frame, 
-        // trigger onObjectAppear callback
-        //TODO: maybe only trigger once a frame is done so don't repeatedly trigger on same object
-        // when there's multiple objects
+        // if an object appears which was not in previous frame, set newObject to true
         if (!(msg.value["label"] in this.statusmap.get("objectdict"))){
-          this.callCallback("onObjectAppear");
-        };
-      } else {
+          this.newObject = true;
+        }; 
+      } 
+      // If a new frame, indicates the previous frame is complete
+      else {
         // only update the statusmap once a frame is complete
         this.statusmap.set("objectlist", this.detectedObjectList);
         this.statusmap.set("objectdict", this.detectedObjectDict);
-        // call callbacks (TODO: only when not an empty object)
-        this.callCallback("onObject");
+
         // start new list and frame
         this.lastObjectFrame = this.currentObjectFrame;
         this.detectedObjectList = [msg]
         this.detectedObjectDict = {}
         this.detectedObjectDict[msg.value["label"]] = msg.value;
+        // if an object appears which was not in previous frame, set newObject to true
         if (!(msg.value["label"] in this.statusmap.get("objectdict"))){
+          this.newObject = true;
+        }; 
+
+        // call callbacks (TODO: only when not an empty object)
+        // this.callCallback("onObject");
+        // If at least one object was not in previous frame, call onObjectAppear
+        if (this.newObject){
           this.callCallback("onObjectAppear");
+          this.newObject = false;
         };
+        //TODO: maybe only trigger once a frame is done so don't repeatedly trigger on same object when there's multiple objects
 
       } // TODO: delete objectlist and only use objectdict once done troubleshooting
 
@@ -1905,8 +1907,6 @@ Remote.prototype = {
       // Wheras when a QR code appears will only trigger once (or if it moves out of frame and back)
       //   and face appears/ disappears too
 
-      // TODO: decide what method we want for the object callback
-      // for now: it'll continuously trigger when see any object
 
       // TODO: why isn't this triggering even when not seeing any object? should trigger whenever 
       // get a message
