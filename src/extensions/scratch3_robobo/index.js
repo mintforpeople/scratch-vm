@@ -727,11 +727,11 @@ class Scratch3Robobo {
                 ],
                 // objectmenu: [
                 //     // TODO: make sure it's up to date with sim
-                //     'apple','orange', 'bottle', 'cup', 'bowl', 'dog', 'book', 'person', 'robobo', 'most confident', 'biggest', 'most relevant', 'any'
+                //     'apple','orange', 'bottle', 'cup', 'bowl', 'dog', 'book', 'person', 'robobo', 'most confident', 'biggest', 'most relevant', 'latest'
                 // ],
                 objectmenu: {
                     acceptReporters: true,
-                    items: ['apple','orange', 'bottle', 'cup', 'bowl', 'dog', 'book', 'person', 'robobo', 'most confident', 'biggest', 'most relevant', 'any']
+                    items: ['apple','orange', 'bottle', 'cup', 'bowl', 'dog', 'book', 'person', 'robobo', 'most confident', 'biggest', 'most relevant', 'latest']
                 },
                 detectedobjectmenu: [
                     'x', 'y', 'size', 'confidence', 'label'
